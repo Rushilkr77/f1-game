@@ -1,0 +1,1160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>F1 Birthday Race Game</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Arial', sans-serif;
+            overflow: hidden;
+            background: #000;
+        }
+
+        #canvas-container {
+            width: 100vw;
+            height: 100vh;
+        }
+
+        #hud {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            z-index: 100;
+        }
+
+        #info-panel {
+            background: rgba(0, 0, 0, 0.7);
+            padding: 15px 20px;
+            border-radius: 8px;
+            color: white;
+            min-width: 200px;
+        }
+
+        .label {
+            font-size: 12px;
+            color: #39FF14;
+            font-weight: bold;
+            margin-bottom: 8px;
+            text-transform: uppercase;
+        }
+
+        .checkpoint-counter {
+            font-size: 16px;
+            margin-bottom: 10px;
+        }
+
+        #count {
+            font-weight: bold;
+            color: #39FF14;
+            font-size: 20px;
+        }
+
+        .progress-bar {
+            width: 100%;
+            height: 8px;
+            background: rgba(255, 255, 255, 0.2);
+            border-radius: 4px;
+            overflow: hidden;
+        }
+
+        #progress-fill {
+            height: 100%;
+            width: 0%;
+            background: linear-gradient(90deg, #39FF14, #00FF00);
+            transition: width 0.3s ease;
+        }
+
+        #victory-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            background: rgba(0, 0, 0, 0.9);
+            display: none;
+            justify-content: center;
+            align-items: center;
+            flex-direction: column;
+            z-index: 200;
+        }
+
+        #victory-overlay.active {
+            display: flex;
+        }
+
+        #victory-overlay h1 {
+            color: #FFD700;
+            font-size: 48px;
+            margin-bottom: 20px;
+        }
+
+        #victory-overlay h2 {
+            color: white;
+            font-size: 32px;
+            margin-bottom: 10px;
+        }
+
+        #victory-overlay p {
+            color: #39FF14;
+            font-size: 20px;
+            margin-bottom: 30px;
+        }
+
+        #victory-overlay button {
+            padding: 15px 30px;
+            font-size: 18px;
+            background: #39FF14;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+            font-weight: bold;
+            transition: transform 0.2s;
+        }
+
+        #victory-overlay button:hover {
+            transform: scale(1.05);
+        }
+    </style>
+</head>
+<body>
+    <div id="canvas-container"></div>
+
+    <div id="hud">
+        <div id="info-panel">
+            <div class="label">Info</div>
+            <div class="checkpoint-counter">
+                Checkpoints: <span id="count">0</span> / 10
+            </div>
+            <div class="progress-bar">
+                <div id="progress-fill"></div>
+            </div>
+        </div>
+    </div>
+
+    <div id="victory-overlay">
+        <h1>🎉 Happy Birthday! 🎉</h1>
+        <h2>You Won!</h2>
+        <p>All checkpoints completed!</p>
+        <button onclick="restartGame()">Race Again</button>
+    </div>
+
+    <!-- Three.js from CDN -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+
+    <script>
+        // ====================================
+        // GLOBAL VARIABLES
+        // ====================================
+        let scene, camera, renderer;
+        let trackCurve, trackMesh;
+        let trackWidth = 12;
+
+        // Car variables
+        let car;
+        let carSpeed = 0;
+        let carMaxSpeed = 0.8;
+        let carAcceleration = 0.015;
+        let carDeceleration = 0.008;
+        let carTurnSpeed = 0.04;
+        let carRotation = 0;
+
+        // Checkpoint variables
+        let checkpoints = [];
+        let checkpointsPassed = new Set();
+        let nextCheckpoint = 1;
+
+        // Keyboard input
+        let keys = {
+            forward: false,
+            backward: false,
+            left: false,
+            right: false
+        };
+
+        // ====================================
+        // SCENE SETUP
+        // ====================================
+        function initScene() {
+            // Create scene
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x4a90c7); // Slightly darker sky blue for contrast
+
+            // Add fog for depth
+            scene.fog = new THREE.Fog(0x4a90c7, 150, 600);
+
+            // Create camera
+            camera = new THREE.PerspectiveCamera(
+                65, // Field of view
+                window.innerWidth / window.innerHeight, // Aspect ratio
+                0.1, // Near plane
+                1000 // Far plane
+            );
+            // Camera position will be set by updateCamera() to follow the car
+            camera.position.set(0, 4, -12);
+
+            // Create renderer
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.shadowMap.enabled = true;
+            renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+            document.getElementById('canvas-container').appendChild(renderer.domElement);
+
+            // Add lights
+            // Ambient light
+            const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+            scene.add(ambientLight);
+
+            // Directional light (sun)
+            const directionalLight = new THREE.DirectionalLight(0xffffff, 0.8);
+            directionalLight.position.set(50, 100, 50);
+            directionalLight.castShadow = true;
+            directionalLight.shadow.camera.left = -100;
+            directionalLight.shadow.camera.right = 100;
+            directionalLight.shadow.camera.top = 100;
+            directionalLight.shadow.camera.bottom = -100;
+            directionalLight.shadow.camera.near = 0.5;
+            directionalLight.shadow.camera.far = 500;
+            directionalLight.shadow.mapSize.width = 2048;
+            directionalLight.shadow.mapSize.height = 2048;
+            scene.add(directionalLight);
+
+            // Handle window resize
+            window.addEventListener('resize', onWindowResize, false);
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        // ====================================
+        // TRACK CREATION
+        // ====================================
+        function createTrack() {
+            // Define track control points (from spec)
+            const trackPoints = [
+                // Start/Finish straight (bottom)
+                new THREE.Vector3(0, 0, 0),         // CP 1 - Start
+                new THREE.Vector3(40, 0, 0),        // CP 8
+
+                // Turn 1 (bottom-right corner)
+                new THREE.Vector3(70, 0, 0),
+                new THREE.Vector3(80, 0, 10),
+
+                // Right straight
+                new THREE.Vector3(80, 0, 30),       // CP 7
+                new THREE.Vector3(80, 0, 50),       // CP 6
+                new THREE.Vector3(80, 0, 70),       // CP 5
+
+                // Turn 2 (top-right corner)
+                new THREE.Vector3(80, 0, 90),
+                new THREE.Vector3(70, 0, 100),
+
+                // Top straight
+                new THREE.Vector3(50, 0, 100),      // CP 4
+                new THREE.Vector3(20, 0, 100),      // CP 3
+
+                // Turn 3 (top-left corner)
+                new THREE.Vector3(0, 0, 100),
+                new THREE.Vector3(-10, 0, 90),
+
+                // Left straight
+                new THREE.Vector3(-10, 0, 70),      // CP 2
+                new THREE.Vector3(-10, 0, 50),      // CP 10
+                new THREE.Vector3(-10, 0, 30),      // CP 9
+
+                // Turn 4 (bottom-left corner)
+                new THREE.Vector3(-10, 0, 10),
+                new THREE.Vector3(0, 0, 0),         // Back to start
+            ];
+
+            // Create smooth curve through all points
+            trackCurve = new THREE.CatmullRomCurve3(trackPoints, true); // true = closed loop
+
+            // Create track surface
+            createTrackSurface();
+
+            // Barriers removed - cleaner track appearance
+            // createBarriers();
+        }
+
+        function createTrackSurface() {
+            // Get points along the curve
+            const points = trackCurve.getPoints(200);
+
+            // Create track geometry
+            const trackGeometry = new THREE.BufferGeometry();
+            const vertices = [];
+            const indices = [];
+            const uvs = [];
+
+            for (let i = 0; i < points.length; i++) {
+                const point = points[i];
+                const nextPoint = points[(i + 1) % points.length];
+
+                // Calculate perpendicular direction for track width
+                const direction = new THREE.Vector3().subVectors(nextPoint, point).normalize();
+                const perpendicular = new THREE.Vector3(-direction.z, 0, direction.x);
+
+                // Create vertices for left and right edges
+                const halfWidth = trackWidth / 2;
+                const leftEdge = point.clone().add(perpendicular.clone().multiplyScalar(halfWidth));
+                const rightEdge = point.clone().add(perpendicular.clone().multiplyScalar(-halfWidth));
+
+                vertices.push(leftEdge.x, 0.1, leftEdge.z); // Slightly above ground
+                vertices.push(rightEdge.x, 0.1, rightEdge.z);
+
+                // UVs for texture mapping
+                uvs.push(0, i / points.length);
+                uvs.push(1, i / points.length);
+            }
+
+            // Create indices for triangles
+            for (let i = 0; i < points.length - 1; i++) {
+                const base = i * 2;
+
+                indices.push(base, base + 1, base + 2);
+                indices.push(base + 1, base + 3, base + 2);
+            }
+
+            trackGeometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+            trackGeometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+            trackGeometry.setIndex(indices);
+            trackGeometry.computeVertexNormals();
+
+            // Create track material (asphalt with better contrast)
+            const trackMaterial = new THREE.MeshStandardMaterial({
+                color: 0x3d3d3d, // Slightly lighter gray for better visibility
+                roughness: 0.85,
+                metalness: 0.15
+            });
+
+            trackMesh = new THREE.Mesh(trackGeometry, trackMaterial);
+            trackMesh.receiveShadow = true;
+            scene.add(trackMesh);
+
+            // Add center line markings
+            createCenterLine();
+        }
+
+        function createCenterLine() {
+            const points = trackCurve.getPoints(200);
+
+            // Center dashed line
+            const lineGeometry = new THREE.BufferGeometry().setFromPoints(points);
+            const lineMaterial = new THREE.LineBasicMaterial({
+                color: 0xffffff,
+                linewidth: 2
+            });
+            const centerLine = new THREE.Line(lineGeometry, lineMaterial);
+            centerLine.position.y = 0.15;
+            scene.add(centerLine);
+
+            // Add edge lines on both sides of the track
+            const edgeOffset = (trackWidth / 2) - 0.5; // Near the edge but inside the kerbs
+
+            for (let side of [-1, 1]) {
+                const edgeVertices = [];
+
+                for (let i = 0; i < points.length; i++) {
+                    const point = points[i];
+                    const nextPoint = points[(i + 1) % points.length];
+
+                    const direction = new THREE.Vector3().subVectors(nextPoint, point).normalize();
+                    const perpendicular = new THREE.Vector3(-direction.z, 0, direction.x);
+
+                    const edgePoint = point.clone().add(perpendicular.clone().multiplyScalar(edgeOffset * side));
+                    edgeVertices.push(edgePoint);
+                }
+
+                const edgeGeometry = new THREE.BufferGeometry().setFromPoints(edgeVertices);
+                const edgeMaterial = new THREE.LineBasicMaterial({
+                    color: 0xffffff,
+                    linewidth: 2
+                });
+                const edgeLine = new THREE.Line(edgeGeometry, edgeMaterial);
+                edgeLine.position.y = 0.15;
+                scene.add(edgeLine);
+            }
+        }
+
+        function createBarriers() {
+            const points = trackCurve.getPoints(200);
+            const halfWidth = trackWidth / 2;
+            const kerbHeight = 0.3;
+            const kerbWidth = 1;
+
+            // Create kerbs on both sides
+            for (let side of [-1, 1]) { // -1 = left, 1 = right
+                for (let i = 0; i < points.length; i += 10) { // Every 10th point for kerb segments
+                    const point = points[i];
+                    const nextPoint = points[Math.min(i + 10, points.length - 1)];
+
+                    const direction = new THREE.Vector3().subVectors(nextPoint, point).normalize();
+                    const perpendicular = new THREE.Vector3(-direction.z, 0, direction.x);
+
+                    const kerbPosition = point.clone().add(perpendicular.clone().multiplyScalar((halfWidth + kerbWidth / 2) * side));
+
+                    // Alternating red and white
+                    const isRed = Math.floor(i / 10) % 2 === 0;
+                    const kerbColor = isRed ? 0xff0000 : 0xffffff;
+
+                    const kerbGeometry = new THREE.BoxGeometry(kerbWidth, kerbHeight, 10);
+                    const kerbMaterial = new THREE.MeshStandardMaterial({ color: kerbColor });
+                    const kerb = new THREE.Mesh(kerbGeometry, kerbMaterial);
+
+                    kerb.position.set(kerbPosition.x, kerbHeight / 2, kerbPosition.z);
+
+                    // Rotate to align with track direction
+                    const angle = Math.atan2(direction.z, direction.x);
+                    kerb.rotation.y = angle;
+
+                    scene.add(kerb);
+                }
+            }
+        }
+
+        // ====================================
+        // ENVIRONMENT
+        // ====================================
+        function createEnvironment() {
+            // Create minimal background ground (darker surface, not bright green grass)
+            const groundGeometry = new THREE.PlaneGeometry(500, 500);
+            const groundMaterial = new THREE.MeshStandardMaterial({
+                color: 0x1a1a1a, // Dark gray/black surface instead of grass
+                roughness: 0.9
+            });
+            const ground = new THREE.Mesh(groundGeometry, groundMaterial);
+            ground.rotation.x = -Math.PI / 2;
+            ground.position.y = -0.1;
+            ground.receiveShadow = true;
+            scene.add(ground);
+
+            // Add narrow grass strips along track edges
+            createGrassStrips();
+
+            // Add some random trees/decorations around the track
+            createTrees();
+        }
+
+        function createGrassStrips() {
+            const points = trackCurve.getPoints(200);
+            const grassWidth = 3; // Narrow grass strip (3 units)
+            const trackEdgeOffset = trackWidth / 2 + 1; // Just outside the kerbs
+
+            // Create grass strips on both sides
+            for (let side of [-1, 1]) {
+                const grassVertices = [];
+                const grassIndices = [];
+
+                for (let i = 0; i < points.length; i++) {
+                    const point = points[i];
+                    const nextPoint = points[(i + 1) % points.length];
+
+                    const direction = new THREE.Vector3().subVectors(nextPoint, point).normalize();
+                    const perpendicular = new THREE.Vector3(-direction.z, 0, direction.x);
+
+                    // Inner edge (closer to track)
+                    const innerEdge = point.clone().add(perpendicular.clone().multiplyScalar(trackEdgeOffset * side));
+                    // Outer edge (further from track)
+                    const outerEdge = point.clone().add(perpendicular.clone().multiplyScalar((trackEdgeOffset + grassWidth) * side));
+
+                    grassVertices.push(innerEdge.x, 0.05, innerEdge.z);
+                    grassVertices.push(outerEdge.x, 0.05, outerEdge.z);
+                }
+
+                // Create triangles
+                for (let i = 0; i < points.length - 1; i++) {
+                    const base = i * 2;
+                    grassIndices.push(base, base + 1, base + 2);
+                    grassIndices.push(base + 1, base + 3, base + 2);
+                }
+
+                const grassGeometry = new THREE.BufferGeometry();
+                grassGeometry.setAttribute('position', new THREE.Float32BufferAttribute(grassVertices, 3));
+                grassGeometry.setIndex(grassIndices);
+                grassGeometry.computeVertexNormals();
+
+                const grassMaterial = new THREE.MeshStandardMaterial({
+                    color: 0x2d5a27, // Grass green
+                    roughness: 0.9
+                });
+
+                const grassStrip = new THREE.Mesh(grassGeometry, grassMaterial);
+                scene.add(grassStrip);
+            }
+        }
+
+        function createTrees() {
+            // Position trees much further from the track
+            const treePositions = [
+                [-40, 0, 20], [110, 0, 20], [110, 0, 80],
+                [-40, 0, 80], [35, 0, 130], [-40, 0, 50],
+                [110, 0, 50], [35, 0, -30], [-50, 0, 30],
+                [120, 0, 40], [120, 0, 60], [-50, 0, 70]
+            ];
+
+            treePositions.forEach(pos => {
+                // Tree trunk
+                const trunkGeometry = new THREE.CylinderGeometry(0.5, 0.7, 5, 8);
+                const trunkMaterial = new THREE.MeshStandardMaterial({ color: 0x4a2511 });
+                const trunk = new THREE.Mesh(trunkGeometry, trunkMaterial);
+                trunk.position.set(pos[0], 2.5, pos[2]);
+                scene.add(trunk);
+
+                // Tree foliage
+                const foliageGeometry = new THREE.SphereGeometry(3, 8, 8);
+                const foliageMaterial = new THREE.MeshStandardMaterial({ color: 0x1a5c1a });
+                const foliage = new THREE.Mesh(foliageGeometry, foliageMaterial);
+                foliage.position.set(pos[0], 6, pos[2]);
+                scene.add(foliage);
+            });
+        }
+
+        // ====================================
+        // CHECKPOINTS AND BANNERS
+        // ====================================
+        function createCheckpoints() {
+            // Image pairs for each checkpoint (20 images total for 10 checkpoints)
+            // Using images without spaces in filenames for better compatibility
+            const imageFiles = [
+                ['007.JPG', '1.jpg'],
+                ['2009.jpg', '2010.JPG'],
+                ['2011.JPG', '2012(1).jpg'],
+                ['2013.jpg', '2019.jpg'],
+                ['2020.jpg', '2020(1).jpg'],
+                ['DSC03031.JPG', 'DSC03060.JPG'],
+                ['DSC03156.JPG', 'IMG-20210603-WA0038.jpg'],
+                ['IMG-20210720-WA0063.jpg', 'IMG-20210808-WA0014.jpg'],
+                ['IMG-20210808-WA0024.jpg', 'IMG-20210829-WA0022.jpg'],
+                ['20210808_034319.jpg', '2009(1).JPG']
+            ];
+
+            // Create 10 checkpoints evenly distributed along the track
+            for (let i = 0; i < 10; i++) {
+                const t = i / 10; // Position along curve (0 to 0.9)
+                const point = trackCurve.getPointAt(t);
+                const tangent = trackCurve.getTangentAt(t);
+
+                // Calculate perpendicular direction for banner placement
+                const perpendicular = new THREE.Vector3(-tangent.z, 0, tangent.x).normalize();
+
+                // Store checkpoint data
+                checkpoints.push({
+                    position: point.clone(),
+                    tangent: tangent,
+                    number: i + 1
+                });
+
+                // Create banner structure at this checkpoint
+                createBanner(point, perpendicular, tangent, i + 1, imageFiles[i]);
+            }
+        }
+
+        function createBanner(position, perpendicular, tangent, checkpointNumber, imagePair) {
+            const bannerGroup = new THREE.Group();
+
+            // Banner specifications - Made larger for better visibility
+            const imageFrameWidth = 7;
+            const imageFrameHeight = 5.25; // Maintain 4:3 aspect ratio
+            const frameBottomHeight = 2.5; // How high the bottom of the frame should be
+            const poleHeight = frameBottomHeight - 0.2; // Pole ends just below the frame
+            const poleWidth = 0.4; // Slightly thicker poles for larger banners
+            const bannerSpacing = trackWidth + 2; // Distance between left and right banners
+
+            // Materials
+            const poleMaterial = new THREE.MeshStandardMaterial({
+                color: 0x333333,
+                metalness: 0.5,
+                roughness: 0.5
+            });
+
+            const frameMaterial = new THREE.MeshStandardMaterial({
+                color: 0x39FF14, // Neon green frame
+                emissive: 0x39FF14,
+                emissiveIntensity: 0.5,
+                metalness: 0.7,
+                roughness: 0.3
+            });
+
+            // Create left and right banner poles
+            for (let side of [-1, 1]) {
+                // Pole position
+                const polePos = position.clone().add(perpendicular.clone().multiplyScalar((bannerSpacing / 2) * side));
+
+                // Pole
+                const poleGeometry = new THREE.BoxGeometry(poleWidth, poleHeight, poleWidth);
+                const pole = new THREE.Mesh(poleGeometry, poleMaterial);
+                pole.position.copy(polePos);
+                pole.position.y = poleHeight / 2;
+                scene.add(pole);
+
+                // Image frame (border around the image)
+                const frameThickness = 0.1;
+                const frameGeometry = new THREE.BoxGeometry(
+                    imageFrameWidth + frameThickness * 2,
+                    imageFrameHeight + frameThickness * 2,
+                    0.1
+                );
+                const frame = new THREE.Mesh(frameGeometry, frameMaterial);
+                frame.position.copy(polePos);
+                frame.position.y = frameBottomHeight + imageFrameHeight / 2;
+
+                // Rotate frame to face the track center
+                const angle = Math.atan2(tangent.x, tangent.z);
+                frame.rotation.y = angle;
+
+                scene.add(frame);
+
+                // Image plane
+                const imageGeometry = new THREE.PlaneGeometry(imageFrameWidth, imageFrameHeight);
+
+                // Load texture for this side
+                const textureLoader = new THREE.TextureLoader();
+                const imageFile = side === -1 ? imagePair[0] : imagePair[1];
+
+                console.log(`Loading image: images/${imageFile}`);
+                textureLoader.load(
+                    `images/${imageFile}`,
+                    (texture) => {
+                        console.log(`Successfully loaded: ${imageFile}`);
+                        const imageMaterial = new THREE.MeshStandardMaterial({
+                            map: texture,
+                            side: THREE.DoubleSide
+                        });
+                        const imagePlane = new THREE.Mesh(imageGeometry, imageMaterial);
+                        imagePlane.position.copy(polePos);
+                        imagePlane.position.y = frameBottomHeight + imageFrameHeight / 2;
+                        // Offset image slightly forward from the frame
+                        const forward = new THREE.Vector3(Math.sin(angle), 0, Math.cos(angle));
+                        imagePlane.position.add(forward.multiplyScalar(0.15));
+                        imagePlane.rotation.y = angle;
+                        scene.add(imagePlane);
+                    },
+                    (progress) => {
+                        console.log(`Loading progress for ${imageFile}: ${progress.loaded}/${progress.total}`);
+                    },
+                    (error) => {
+                        console.error(`Error loading image: ${imageFile}`, error);
+                        // Create a colored placeholder if image fails to load
+                        const placeholderMaterial = new THREE.MeshStandardMaterial({
+                            color: 0xff00ff,
+                            side: THREE.DoubleSide
+                        });
+                        const placeholderPlane = new THREE.Mesh(imageGeometry, placeholderMaterial);
+                        placeholderPlane.position.copy(polePos);
+                        placeholderPlane.position.y = frameBottomHeight + imageFrameHeight / 2;
+                        // Offset placeholder slightly forward from the frame
+                        const forward = new THREE.Vector3(Math.sin(angle), 0, Math.cos(angle));
+                        placeholderPlane.position.add(forward.multiplyScalar(0.15));
+                        placeholderPlane.rotation.y = angle;
+                        scene.add(placeholderPlane);
+                    }
+                );
+
+                // Checkpoint number label (on top of frame)
+                if (side === 1) { // Only show number on right side
+                    const canvas = document.createElement('canvas');
+                    canvas.width = 256;
+                    canvas.height = 256;
+                    const ctx = canvas.getContext('2d');
+                    ctx.fillStyle = '#39FF14';
+                    ctx.font = 'bold 120px Arial';
+                    ctx.textAlign = 'center';
+                    ctx.textBaseline = 'middle';
+                    ctx.fillText(`${checkpointNumber}`, 128, 128);
+
+                    const numberTexture = new THREE.CanvasTexture(canvas);
+                    const numberMaterial = new THREE.MeshBasicMaterial({
+                        map: numberTexture,
+                        transparent: true,
+                        side: THREE.DoubleSide
+                    });
+                    const numberGeometry = new THREE.PlaneGeometry(1, 1);
+                    const numberPlane = new THREE.Mesh(numberGeometry, numberMaterial);
+                    numberPlane.position.copy(polePos);
+                    numberPlane.position.y = frameBottomHeight + imageFrameHeight + 0.7;
+                    numberPlane.rotation.y = angle;
+                    scene.add(numberPlane);
+                }
+            }
+        }
+
+        // ====================================
+        // CAR CREATION
+        // ====================================
+        function createCar() {
+            car = new THREE.Group();
+
+            // Materials
+            const redMaterial = new THREE.MeshStandardMaterial({
+                color: 0xDC143C,
+                metalness: 0.7,
+                roughness: 0.3
+            });
+
+            const blackMaterial = new THREE.MeshStandardMaterial({
+                color: 0x1a1a1a,
+                metalness: 0.5,
+                roughness: 0.5
+            });
+
+            const carbonMaterial = new THREE.MeshStandardMaterial({
+                color: 0x2a2a2a,
+                metalness: 0.8,
+                roughness: 0.2
+            });
+
+            const yellowMaterial = new THREE.MeshStandardMaterial({
+                color: 0xFFD700,
+                metalness: 0.8,
+                roughness: 0.3
+            });
+
+            const lavenderMaterial = new THREE.MeshStandardMaterial({
+                color: 0xFFB6D9, // Light pink shade
+                metalness: 0.6,
+                roughness: 0.4
+            });
+
+            // CHASSIS - Lower body
+            const chassisGeometry = new THREE.BoxGeometry(2.2, 0.4, 5.5);
+            const chassis = new THREE.Mesh(chassisGeometry, redMaterial);
+            chassis.position.y = 0.5;
+            car.add(chassis);
+
+            // Side pods (left and right)
+            const sidePodGeometry = new THREE.BoxGeometry(0.8, 0.6, 3);
+            const sidePodLeft = new THREE.Mesh(sidePodGeometry, redMaterial);
+            sidePodLeft.position.set(-1.3, 0.5, 0);
+            car.add(sidePodLeft);
+
+            const sidePodRight = new THREE.Mesh(sidePodGeometry, redMaterial);
+            sidePodRight.position.set(1.3, 0.5, 0);
+            car.add(sidePodRight);
+
+            // Engine cover (tapered rear section)
+            const engineGeometry = new THREE.BoxGeometry(1.6, 0.7, 2.5);
+            const engineCover = new THREE.Mesh(engineGeometry, redMaterial);
+            engineCover.position.set(0, 0.7, -1.5);
+            car.add(engineCover);
+
+            // Cockpit opening
+            const cockpitGeometry = new THREE.BoxGeometry(1.4, 0.6, 1.8);
+            const cockpit = new THREE.Mesh(cockpitGeometry, carbonMaterial);
+            cockpit.position.set(0, 0.9, 0.3);
+            car.add(cockpit);
+
+            // Halo (safety structure)
+            const haloGeometry = new THREE.TorusGeometry(0.7, 0.08, 8, 16, Math.PI);
+            const halo = new THREE.Mesh(haloGeometry, blackMaterial);
+            halo.position.set(0, 1.3, 0.3);
+            halo.rotation.x = Math.PI / 2;
+            car.add(halo);
+
+            // Nose cone (long front section)
+            const noseGeometry = new THREE.ConeGeometry(0.35, 2.5, 8);
+            const nose = new THREE.Mesh(noseGeometry, redMaterial);
+            nose.position.set(0, 0.4, 3.8);
+            nose.rotation.x = Math.PI / 2;
+            car.add(nose);
+
+            // Front wing - main plate
+            const frontWingMainGeometry = new THREE.BoxGeometry(3.2, 0.08, 0.6);
+            const frontWingMain = new THREE.Mesh(frontWingMainGeometry, carbonMaterial);
+            frontWingMain.position.set(0, 0.2, 4.5);
+            car.add(frontWingMain);
+
+            // Front wing - upper element
+            const frontWingTopGeometry = new THREE.BoxGeometry(3, 0.06, 0.4);
+            const frontWingTop = new THREE.Mesh(frontWingTopGeometry, carbonMaterial);
+            frontWingTop.position.set(0, 0.35, 4.4);
+            car.add(frontWingTop);
+
+            // Front wing endplates
+            const endplateGeometry = new THREE.BoxGeometry(0.08, 0.5, 0.8);
+            const endplateLeft = new THREE.Mesh(endplateGeometry, yellowMaterial);
+            endplateLeft.position.set(-1.6, 0.35, 4.5);
+            car.add(endplateLeft);
+
+            const endplateRight = new THREE.Mesh(endplateGeometry, yellowMaterial);
+            endplateRight.position.set(1.6, 0.35, 4.5);
+            car.add(endplateRight);
+
+            // Rear wing - main plate (lavender/pink)
+            const rearWingGeometry = new THREE.BoxGeometry(3, 1.2, 0.12);
+            const rearWing = new THREE.Mesh(rearWingGeometry, lavenderMaterial);
+            rearWing.position.set(0, 1.4, -3);
+            car.add(rearWing);
+
+            // Rear wing supports (lavender/pink)
+            const wingSupport1 = new THREE.BoxGeometry(0.1, 0.8, 0.1);
+            const support1 = new THREE.Mesh(wingSupport1, lavenderMaterial);
+            support1.position.set(-0.7, 0.9, -3);
+            car.add(support1);
+
+            const support2 = new THREE.Mesh(wingSupport1, lavenderMaterial);
+            support2.position.set(0.7, 0.9, -3);
+            car.add(support2);
+
+            // Rear wing upper element (lavender/pink)
+            const rearWingTopGeometry = new THREE.BoxGeometry(2.8, 0.6, 0.08);
+            const rearWingTop = new THREE.Mesh(rearWingTopGeometry, lavenderMaterial);
+            rearWingTop.position.set(0, 1.8, -2.95);
+            car.add(rearWingTop);
+
+            // Exhaust pipes
+            const exhaustGeometry = new THREE.CylinderGeometry(0.12, 0.12, 0.6, 8);
+            const exhaustLeft = new THREE.Mesh(exhaustGeometry, blackMaterial);
+            exhaustLeft.rotation.z = Math.PI / 2;
+            exhaustLeft.position.set(-0.5, 0.6, -2.8);
+            car.add(exhaustLeft);
+
+            const exhaustRight = new THREE.Mesh(exhaustGeometry, blackMaterial);
+            exhaustRight.rotation.z = Math.PI / 2;
+            exhaustRight.position.set(0.5, 0.6, -2.8);
+            car.add(exhaustRight);
+
+            // Wheels with more detail
+            const tireGeometry = new THREE.CylinderGeometry(0.55, 0.55, 0.5, 20);
+            const tireMaterial = new THREE.MeshStandardMaterial({
+                color: 0x1a1a1a,
+                metalness: 0.1,
+                roughness: 0.9
+            });
+
+            const rimGeometry = new THREE.CylinderGeometry(0.35, 0.35, 0.52, 16);
+            const rimMaterial = new THREE.MeshStandardMaterial({
+                color: 0x888888,
+                metalness: 0.8,
+                roughness: 0.2
+            });
+
+            // Create 4 wheels with tires and rims
+            const wheelPositions = [
+                {x: -1.4, z: 2.2},   // Front left
+                {x: 1.4, z: 2.2},    // Front right
+                {x: -1.4, z: -1.8},  // Rear left
+                {x: 1.4, z: -1.8}    // Rear right
+            ];
+
+            wheelPositions.forEach(pos => {
+                // Tire
+                const tire = new THREE.Mesh(tireGeometry, tireMaterial);
+                tire.rotation.z = Math.PI / 2;
+                tire.position.set(pos.x, 0.5, pos.z);
+                car.add(tire);
+
+                // Rim
+                const rim = new THREE.Mesh(rimGeometry, rimMaterial);
+                rim.rotation.z = Math.PI / 2;
+                rim.position.set(pos.x, 0.5, pos.z);
+                car.add(rim);
+            });
+
+            // Racing number decals (yellow squares on sides)
+            const numberGeometry = new THREE.BoxGeometry(0.02, 0.6, 0.8);
+            const numberLeft = new THREE.Mesh(numberGeometry, yellowMaterial);
+            numberLeft.position.set(-1.11, 0.7, 0.5);
+            car.add(numberLeft);
+
+            const numberRight = new THREE.Mesh(numberGeometry, yellowMaterial);
+            numberRight.position.set(1.11, 0.7, 0.5);
+            car.add(numberRight);
+
+            // Shadow (larger to match bigger car)
+            const shadowGeometry = new THREE.PlaneGeometry(5, 8);
+            const shadowMaterial = new THREE.MeshBasicMaterial({
+                color: 0x000000,
+                transparent: true,
+                opacity: 0.3
+            });
+            const shadow = new THREE.Mesh(shadowGeometry, shadowMaterial);
+            shadow.rotation.x = -Math.PI / 2;
+            shadow.position.y = 0.02;
+            car.add(shadow);
+
+            // Position car at start
+            car.position.set(0, 0, 0);
+            car.rotation.y = Math.PI / 2; // Face forward along the track
+
+            scene.add(car);
+        }
+
+        // ====================================
+        // KEYBOARD CONTROLS
+        // ====================================
+        function setupControls() {
+            document.addEventListener('keydown', (event) => {
+                switch(event.key.toLowerCase()) {
+                    case 'w':
+                    case 'arrowup':
+                        keys.forward = true;
+                        break;
+                    case 's':
+                    case 'arrowdown':
+                        keys.backward = true;
+                        break;
+                    case 'a':
+                    case 'arrowleft':
+                        keys.left = true;
+                        break;
+                    case 'd':
+                    case 'arrowright':
+                        keys.right = true;
+                        break;
+                }
+            });
+
+            document.addEventListener('keyup', (event) => {
+                switch(event.key.toLowerCase()) {
+                    case 'w':
+                    case 'arrowup':
+                        keys.forward = false;
+                        break;
+                    case 's':
+                    case 'arrowdown':
+                        keys.backward = false;
+                        break;
+                    case 'a':
+                    case 'arrowleft':
+                        keys.left = false;
+                        break;
+                    case 'd':
+                    case 'arrowright':
+                        keys.right = false;
+                        break;
+                }
+            });
+        }
+
+        // ====================================
+        // CAR UPDATE
+        // ====================================
+        function updateCar() {
+            if (!car) return;
+
+            // Acceleration and deceleration
+            if (keys.forward) {
+                carSpeed = Math.min(carSpeed + carAcceleration, carMaxSpeed);
+            } else if (keys.backward) {
+                carSpeed = Math.max(carSpeed - carAcceleration, -carMaxSpeed * 0.5);
+            } else {
+                // Natural deceleration
+                if (carSpeed > 0) {
+                    carSpeed = Math.max(0, carSpeed - carDeceleration);
+                } else if (carSpeed < 0) {
+                    carSpeed = Math.min(0, carSpeed + carDeceleration);
+                }
+            }
+
+            // Steering (only effective when moving)
+            if (Math.abs(carSpeed) > 0.01) {
+                if (keys.left) {
+                    carRotation += carTurnSpeed;
+                }
+                if (keys.right) {
+                    carRotation -= carTurnSpeed;
+                }
+            }
+
+            // Update car rotation
+            car.rotation.y = carRotation;
+
+            // Move car forward in the direction it's facing
+            car.position.x += Math.sin(carRotation) * carSpeed;
+            car.position.z += Math.cos(carRotation) * carSpeed;
+
+            // Constrain car to track boundaries
+            constrainCarToTrack();
+
+            // Check for checkpoint collisions
+            checkCheckpoints();
+
+            // Update camera to follow car
+            updateCamera();
+        }
+
+        // ====================================
+        // CHECKPOINT DETECTION
+        // ====================================
+        function checkCheckpoints() {
+            if (checkpoints.length === 0 || nextCheckpoint > 10) return;
+
+            const carPos = car.position;
+            const checkpoint = checkpoints[nextCheckpoint - 1];
+            const checkpointPos = checkpoint.position;
+
+            // Calculate distance to next checkpoint
+            const distance = new THREE.Vector2(carPos.x, carPos.z).distanceTo(
+                new THREE.Vector2(checkpointPos.x, checkpointPos.z)
+            );
+
+            // Detection radius
+            if (distance < 8) {
+                if (!checkpointsPassed.has(nextCheckpoint)) {
+                    checkpointsPassed.add(nextCheckpoint);
+                    console.log(`Passed checkpoint ${nextCheckpoint}!`);
+
+                    // Update HUD
+                    updateHUD();
+
+                    // Move to next checkpoint
+                    nextCheckpoint++;
+
+                    // Check for victory
+                    if (nextCheckpoint > 10) {
+                        triggerVictory();
+                    }
+                }
+            }
+        }
+
+        // ====================================
+        // HUD UPDATE
+        // ====================================
+        function updateHUD() {
+            const count = checkpointsPassed.size;
+            document.getElementById('count').textContent = count;
+            document.getElementById('progress-fill').style.width = (count * 10) + '%';
+        }
+
+        // ====================================
+        // VICTORY
+        // ====================================
+        function triggerVictory() {
+            console.log('Victory! All checkpoints passed!');
+            document.getElementById('victory-overlay').classList.add('active');
+        }
+
+        // ====================================
+        // TRACK CONSTRAINT
+        // ====================================
+        function constrainCarToTrack() {
+            if (!car || !trackCurve) return;
+
+            // Find the closest point on the track curve
+            const carPos2D = new THREE.Vector2(car.position.x, car.position.z);
+            const points = trackCurve.getPoints(200);
+
+            let closestPoint = null;
+            let minDistance = Infinity;
+
+            for (let i = 0; i < points.length; i++) {
+                const point = points[i];
+                const point2D = new THREE.Vector2(point.x, point.z);
+                const distance = carPos2D.distanceTo(point2D);
+
+                if (distance < minDistance) {
+                    minDistance = distance;
+                    closestPoint = point;
+                }
+            }
+
+            // If car is too far from track center, push it back
+            const maxDistance = (trackWidth / 2) - 1; // Stay 1 unit inside the track edge
+
+            if (minDistance > maxDistance && closestPoint) {
+                // Calculate direction from closest point to car
+                const dirX = car.position.x - closestPoint.x;
+                const dirZ = car.position.z - closestPoint.z;
+                const length = Math.sqrt(dirX * dirX + dirZ * dirZ);
+
+                if (length > 0) {
+                    // Normalize and scale to max distance
+                    const normalizedX = dirX / length;
+                    const normalizedZ = dirZ / length;
+
+                    // Set car position to be at the track boundary
+                    car.position.x = closestPoint.x + normalizedX * maxDistance;
+                    car.position.z = closestPoint.z + normalizedZ * maxDistance;
+
+                    // Slow down the car when hitting boundaries
+                    carSpeed *= 0.7;
+                }
+            }
+        }
+
+        // ====================================
+        // CAMERA UPDATE
+        // ====================================
+        function updateCamera() {
+            if (!car) return;
+
+            // Camera offset (behind and above the car) - elevated for slightly above view
+            const cameraOffset = new THREE.Vector3(0, 6, -18);
+
+            // Rotate offset based on car's rotation
+            const rotatedOffset = cameraOffset.clone();
+            rotatedOffset.applyAxisAngle(new THREE.Vector3(0, 1, 0), carRotation);
+
+            // Target camera position
+            const targetPosition = car.position.clone().add(rotatedOffset);
+
+            // Smooth camera follow using lerp
+            camera.position.lerp(targetPosition, 0.1);
+
+            // Look at a point slightly above car body for elevated view
+            const lookAtPoint = car.position.clone();
+            lookAtPoint.y += 1.2; // Elevated look-at point
+            camera.lookAt(lookAtPoint);
+        }
+
+        // ====================================
+        // ANIMATION LOOP
+        // ====================================
+        function animate() {
+            requestAnimationFrame(animate);
+
+            updateCar();
+
+            renderer.render(scene, camera);
+        }
+
+        // ====================================
+        // RESTART FUNCTION
+        // ====================================
+        function restartGame() {
+            document.getElementById('victory-overlay').classList.remove('active');
+
+            // Reset car position and state
+            if (car) {
+                car.position.set(0, 0, 0);
+                car.rotation.y = Math.PI / 2;
+                carSpeed = 0;
+                carRotation = Math.PI / 2;
+            }
+
+            // Reset checkpoint progress
+            checkpointsPassed.clear();
+            nextCheckpoint = 1;
+            document.getElementById('count').textContent = '0';
+            document.getElementById('progress-fill').style.width = '0%';
+        }
+
+        // ====================================
+        // INITIALIZATION
+        // ====================================
+        function init() {
+            initScene();
+            createTrack();
+            createEnvironment();
+            createCheckpoints();
+            createCar();
+            setupControls();
+            animate();
+        }
+
+        // Start the game when page loads
+        window.addEventListener('load', init);
+    </script>
+</body>
+</html>
